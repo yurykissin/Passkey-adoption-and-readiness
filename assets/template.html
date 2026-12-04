@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>__TITLE__</title>
+<style>__STYLES__</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to report</a>
+<header class="hero">
+  <div class="hero-inner">
+    <div class="brand">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 3h8v8H3zm10 0h8v8h-8zM3 13h8v8H3zm10 0h8v8h-8z"/></svg>
+      <span>Microsoft Entra identity evidence</span>
+    </div>
+    <div class="hero-grid">
+      <div>
+        <p class="eyebrow">Executive rollout report</p>
+        <h1>Passkey adoption and readiness</h1>
+        <p class="lede">Management view of rollout progress, remaining population, registration velocity, application friction and passwordless readiness.</p>
+      </div>
+      <dl class="run-meta">
+        <div><dt>Tenant</dt><dd>__TENANT__</dd></div>
+        <div><dt>Generated UTC</dt><dd>__GENERATED__</dd></div>
+        <div><dt>Data handling</dt><dd>Local and sensitive</dd></div>
+      </dl>
+    </div>
+  </div>
+</header>
+
+<nav class="tabs" aria-label="Report sections" role="tablist">
+  <button type="button" class="tab active" data-tab="overview" role="tab" aria-controls="overview" aria-selected="true">Executive report</button>
+  <button type="button" class="tab" data-tab="adoption" role="tab" aria-controls="adoption" aria-selected="false">Adoption detail</button>
+  <button type="button" class="tab" data-tab="apps" role="tab" aria-controls="apps" aria-selected="false">Applications</button>
+  <button type="button" class="tab" data-tab="risk" role="tab" aria-controls="risk" aria-selected="false">Risk and readiness</button>
+  <button type="button" class="tab" data-tab="evidence" role="tab" aria-controls="evidence" aria-selected="false">Evidence quality</button>
+</nav>
+
+<main id="main">
+  <section id="overview" class="panel active" role="tabpanel" aria-labelledby="overview-title">
+    <div class="section-head">
+      <div><p class="eyebrow">Rollout status</p><h2 id="overview-title" tabindex="-1">Executive summary</h2></div>
+      <div class="section-actions">
+        <div id="scope-picker" class="scope-picker" hidden>
+          <label for="workforce-scope">Report population</label>
+          <select id="workforce-scope"></select>
+        </div>
+        <div id="window-label" class="window-label"></div>
+      </div>
+    </div>
+    <div id="kpis" class="kpi-grid executive-kpis"></div>
+
+    <article class="card chart-card feature-card">
+      <div class="card-head">
+        <div>
+          <p class="card-kicker">Adoption trajectory</p>
+          <h3>Passkey adoption over the reporting window</h3>
+        </div>
+        <div class="chart-tools">
+          <div class="legend" aria-label="Chart legend">
+            <span><i class="legend-blue"></i>Active users</span>
+            <span><i class="legend-green"></i>All measured users</span>
+          </div>
+          <div class="range-control">
+            <div class="range-heading">
+              <label for="chart-days">Visible period</label>
+              <output id="chart-days-output" for="chart-days" aria-live="polite"></output>
+            </div>
+            <input id="chart-days" type="range">
+            <div id="range-presets" class="range-presets" aria-label="Chart time range"></div>
+          </div>
+        </div>
+      </div>
+      <div id="adoption-chart" class="svg-chart"></div>
+      <p class="chart-note">The curve is reconstructed from creation dates of passkey methods that still exist today. Recurring snapshots make future history exact.</p>
+    </article>
+
+    <div class="grid two executive-charts">
+      <article class="card chart-card">
+        <div class="card-head"><div><p class="card-kicker">Population progress</p><h3>Registered versus remaining active users</h3></div></div>
+        <div id="population-chart" class="svg-chart compact-chart"></div>
+      </article>
+      <article class="card chart-card">
+        <div class="card-head"><div><p class="card-kicker">Momentum</p><h3>New active-user registrations by interval</h3></div></div>
+        <div id="velocity-chart" class="svg-chart compact-chart"></div>
+      </article>
+    </div>
+
+    <div class="grid three management-grid">
+      <article class="card management-card"><p class="card-kicker">Target</p><div id="target-insight"></div></article>
+      <article class="card management-card"><p class="card-kicker">Current pace</p><div id="pace-insight"></div></article>
+      <article class="card management-card"><p class="card-kicker">Main blockers</p><div id="blocker-insight"></div></article>
+    </div>
+
+    <article class="card">
+      <div class="card-head">
+        <div><p class="card-kicker">Sign-in friction and controls</p><h3>What users encountered during sign-in</h3></div>
+      </div>
+      <div id="experience-kpis" class="kpi-grid experience-kpis"></div>
+      <p class="chart-note">Each number describes events in this reporting window. A user can have other sign-ins with different Conditional Access or MFA results.</p>
+    </article>
+
+    <article class="card">
+      <div class="card-head">
+        <div><p class="card-kicker">Workforce comparison</p><h3>Passkey adoption by workforce group</h3></div>
+      </div>
+      <div id="cohort-progress"></div>
+    </article>
+  </section>
+
+  <section id="adoption" class="panel" role="tabpanel" aria-labelledby="adoption-title">
+    <div class="section-head"><div><p class="eyebrow">Supporting detail</p><h2 id="adoption-title" tabindex="-1">Adoption populations and evidence</h2></div></div>
+    <div class="grid two">
+      <article class="card"><h3>Groups based on sign-in activity</h3><div id="activity-table"></div></article>
+      <article class="card"><h3>Configured workforce groups</h3><div id="cohort-table"></div></article>
+    </div>
+    <article class="card"><h3>Registration event evidence</h3><div id="registration-table"></div></article>
+  </section>
+
+  <section id="apps" class="panel" role="tabpanel" aria-labelledby="apps-title">
+    <div class="section-head"><div><p class="eyebrow">Application modernization lens</p><h2 id="apps-title" tabindex="-1">Where users still receive SMS</h2></div></div>
+    <article class="card">
+      <label class="search-label" for="app-search">Filter applications</label>
+      <input id="app-search" type="search" placeholder="Application name or ID">
+      <div id="apps-table"></div>
+    </article>
+  </section>
+
+  <section id="risk" class="panel" role="tabpanel" aria-labelledby="risk-title">
+    <div class="section-head"><div><p class="eyebrow">Passwordless readiness</p><h2 id="risk-title" tabindex="-1">Risk, failures and policies</h2></div></div>
+    <div id="failure-kpis" class="kpi-grid compact"></div>
+    <div class="grid two">
+      <article class="card"><h3>Risk-related Conditional Access</h3><div id="policy-table"></div></article>
+      <article class="card"><h3>Risk telemetry</h3><div id="risk-table"></div></article>
+    </div>
+    <article class="card"><h3>Top interactive failures</h3><div id="failure-table"></div></article>
+  </section>
+
+  <section id="evidence" class="panel" role="tabpanel" aria-labelledby="evidence-title">
+    <div class="section-head"><div><p class="eyebrow">Interpretation guardrails</p><h2 id="evidence-title" tabindex="-1">Evidence quality and limitations</h2></div></div>
+    <article class="card"><div id="limitations"></div></article>
+    <article class="card"><h3>Collection model</h3>
+      <div class="flow" aria-label="Collection and reporting stages">
+        <div><strong>1. Collect</strong><span>Graph and Log Analytics</span></div>
+        <div><strong>2. Preserve</strong><span>Immutable raw evidence</span></div>
+        <div><strong>3. Analyze</strong><span>Deterministic calculations</span></div>
+        <div><strong>4. Report</strong><span>Offline HTML, JSON and CSV</span></div>
+      </div>
+    </article>
+  </section>
+</main>
+<footer>Passkey Rollout Analyzer - read-only, deterministic and offline after collection.</footer>
+<script id="report-data" type="application/json">__DATA_JSON__</script>
+<script>__APP_JS__</script>
+</body>
+</html>
+
