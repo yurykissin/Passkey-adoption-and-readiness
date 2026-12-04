@@ -10,6 +10,26 @@ self-contained offline HTML report plus JSON, CSV and integrity evidence.
 It does not change the tenant, upload data, require an AI model or infer survey
 and application-code facts from identity logs.
 
+> [!IMPORTANT]
+> This is an independent community project, not a Microsoft product or supported
+> Microsoft service. It is provided without warranty. Validate permissions,
+> licensing, retention, queries, calculations and conclusions before using its
+> output for security, operational or executive decisions. Full reports contain
+> sensitive tenant data and must remain local.
+
+## Screenshots
+
+The screenshots below use synthetic sample evidence and contain no customer or
+production tenant data.
+
+### Executive rollout view
+
+![Executive passkey adoption and readiness dashboard using synthetic data](docs/images/executive-dashboard.png)
+
+### Automatic workforce-group filtering
+
+![Executive dashboard filtered to a synthetic workforce group](docs/images/workforce-group-filter.png)
+
 ## Quickstart
 
 Requirements: PowerShell 7, `Microsoft.Graph.Authentication`, `Az.Accounts`, an
