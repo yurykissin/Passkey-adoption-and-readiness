@@ -21,6 +21,7 @@ $activity = [System.Collections.Generic.List[object]]::new($Users)
 $methods = [System.Collections.Generic.List[object]]::new($passkeyUsers)
 $memberships = [System.Collections.Generic.List[object]]::new($Users)
 $experience = [System.Collections.Generic.List[object]]::new($Users)
+$methodUsage = [System.Collections.Generic.List[object]]::new($Users)
 $groupCount = 100
 $groupCatalog = 1..$groupCount | ForEach-Object {
     [pscustomobject]@{ id="group-$_"; displayName="Workforce group $_"; memberCount=[math]::Ceiling($Users/$groupCount) }
@@ -48,6 +49,13 @@ for ($i = 1; $i -le $Users; $i++) {
         DurationTotalMs=0
         CaNotAppliedSuccess=1
         NoMfaEvidenceSuccess=2
+    })
+    $methodUsage.Add([pscustomobject]@{
+        UserId=$id
+        AuthenticationMethod=if ($i -le $passkeyUsers) { 'FIDO2 security key' } else { 'Password' }
+        SignIns30=8
+        SignIns60=16
+        SignIns90=24
     })
     if ($i -le $passkeyUsers) {
         $daysAgo = $i % 180
@@ -88,6 +96,11 @@ $evidence = [ordered]@{
     fido2Configuration=@{}
     riskyUsers=@()
     logAnalytics=@{
+        authenticationMethodUsage=@(
+            [pscustomobject]@{ AuthenticationMethod='FIDO2 security key'; SignIns30=$passkeyUsers*8; SignIns60=$passkeyUsers*16; SignIns90=$passkeyUsers*24 },
+            [pscustomobject]@{ AuthenticationMethod='Password'; SignIns30=($Users-$passkeyUsers)*8; SignIns60=($Users-$passkeyUsers)*16; SignIns90=($Users-$passkeyUsers)*24 }
+        )
+        userAuthenticationMethodUsage=@($methodUsage)
         userActivity=@($activity)
         appUsage=@($apps)
         failureSummary=@()
@@ -114,6 +127,10 @@ if ($analysis.applications.Count -ne 100) { throw 'Expected 100 application aggr
 if ($analysis.executive.activeSeries.Count -lt 20) { throw 'Executive trend was not generated.' }
 if ($analysis.workforceGroups.Count -ne $groupCount) { throw "Expected $groupCount workforce group analyses." }
 if ($analysis.workforceGroups[0].analysis.summary.interactiveSignInEvents -le 0) { throw 'Scoped sign-in metrics were not generated.' }
+if ($analysis.signInMethods.periods[0].signIns -ne $Users*8) { throw 'Organization sign-in method counts are incorrect.' }
+if ($analysis.workforceGroups[0].analysis.signInMethods.periods[2].signIns -ne $analysis.workforceGroups[0].memberCount*24) {
+    throw 'Scoped sign-in method counts are incorrect.'
+}
 
 Write-Host ("Large-tenant analysis passed: {0:n0} users, {1:n0} passkey holders, {2:n1}s." -f `
     $Users,$passkeyUsers,$watch.Elapsed.TotalSeconds) -ForegroundColor Green

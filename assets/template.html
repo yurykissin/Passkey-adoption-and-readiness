@@ -39,6 +39,7 @@
 </nav>
 
 <main id="main">
+  <p id="population-label" class="population-label" role="status"></p>
   <section id="overview" class="panel active" role="tabpanel" aria-labelledby="overview-title">
     <div class="section-head">
       <div><p class="eyebrow">Rollout status</p><h2 id="overview-title" tabindex="-1">Executive summary</h2></div>
@@ -59,10 +60,7 @@
           <h3>Passkey adoption over the reporting window</h3>
         </div>
         <div class="chart-tools">
-          <div class="legend" aria-label="Chart legend">
-            <span><i class="legend-blue"></i>Active users</span>
-            <span><i class="legend-green"></i>All measured users</span>
-          </div>
+          <div id="adoption-filter"></div>
           <div class="range-control">
             <div class="range-heading">
               <label for="chart-days">Visible period</label>
@@ -80,10 +78,12 @@
     <div class="grid two executive-charts">
       <article class="card chart-card">
         <div class="card-head"><div><p class="card-kicker">Population progress</p><h3>Registered versus remaining active users</h3></div></div>
+        <div id="population-filter"></div>
         <div id="population-chart" class="svg-chart compact-chart"></div>
       </article>
       <article class="card chart-card">
         <div class="card-head"><div><p class="card-kicker">Momentum</p><h3>New active-user registrations by interval</h3></div></div>
+        <div id="velocity-filter"></div>
         <div id="velocity-chart" class="svg-chart compact-chart"></div>
       </article>
     </div>
@@ -96,6 +96,15 @@
 
     <article class="card">
       <div class="card-head">
+        <div><p class="card-kicker">Actual authentication activity</p><h3>Authentication methods used in sign-ins</h3></div>
+        <div id="signin-method-periods" class="range-presets" role="group" aria-label="Sign-in method reporting period"></div>
+      </div>
+      <div id="signin-methods-chart" aria-live="polite"></div>
+      <p class="chart-note">Successful interactive sign-in log events, counted once each by their last successful authentication step. A password plus SMS event appears under SMS, not both. Previously satisfied claims and missing method details remain separate categories. Periods end at collection time and depend on retained log coverage.</p>
+    </article>
+
+    <article class="card">
+      <div class="card-head">
         <div><p class="card-kicker">Sign-in friction and controls</p><h3>What users encountered during sign-in</h3></div>
       </div>
       <div id="experience-kpis" class="kpi-grid experience-kpis"></div>
@@ -104,26 +113,46 @@
 
     <article class="card">
       <div class="card-head">
-        <div><p class="card-kicker">Workforce comparison</p><h3>Passkey adoption by workforce group</h3></div>
+        <div><p class="card-kicker">Current configuration</p><h3>Configured authentication methods</h3></div>
       </div>
-      <div id="cohort-progress"></div>
+      <div id="auth-methods-chart"></div>
+      <p class="chart-note">Enabled accounts in the selected report population, from the latest authentication-method registration report (may lag by up to 36 hours). Each user is counted once per method type and can appear in multiple slices. Percentages are shares of user-method registrations, not shares of users or sign-in activity.</p>
     </article>
+
   </section>
 
   <section id="adoption" class="panel" role="tabpanel" aria-labelledby="adoption-title">
     <div class="section-head"><div><p class="eyebrow">Supporting detail</p><h2 id="adoption-title" tabindex="-1">Adoption populations and evidence</h2></div></div>
     <div class="grid two">
-      <article class="card"><h3>Groups based on sign-in activity</h3><div id="activity-table"></div></article>
-      <article class="card"><h3>Configured workforce groups</h3><div id="cohort-table"></div></article>
+      <article class="card">
+        <h3>Groups based on sign-in activity</h3>
+        <label class="search-label" for="activity-search">Filter activity groups</label>
+        <input id="activity-search" type="search" placeholder="Population name">
+        <div id="activity-table"></div>
+      </article>
+      <article class="card">
+        <h3>Configured workforce groups</h3>
+        <label class="search-label" for="cohort-search">Filter workforce groups</label>
+        <input id="cohort-search" type="search" placeholder="Group name">
+        <div id="cohort-table"></div>
+      </article>
     </div>
+    <article class="card">
+      <div class="card-head">
+        <div><p class="card-kicker">Workforce comparison</p><h3>Passkey adoption by workforce group</h3></div>
+      </div>
+      <div id="cohort-progress"></div>
+    </article>
     <article class="card"><h3>Registration event evidence</h3><div id="registration-table"></div></article>
   </section>
 
   <section id="apps" class="panel" role="tabpanel" aria-labelledby="apps-title">
-    <div class="section-head"><div><p class="eyebrow">Application modernization lens</p><h2 id="apps-title" tabindex="-1">Where users still receive SMS</h2></div></div>
+    <div class="section-head"><div><p class="eyebrow">Application modernization lens</p><h2 id="apps-title" tabindex="-1">Application authentication activity</h2></div></div>
     <article class="card">
       <label class="search-label" for="app-search">Filter applications</label>
       <input id="app-search" type="search" placeholder="Application name or ID">
+      <label class="chart-choice sms-filter"><input id="app-sms-only" type="checkbox" checked><span>Only applications with recorded SMS activity</span></label>
+      <p id="apps-summary" class="chart-note" role="status"></p>
       <div id="apps-table"></div>
     </article>
   </section>

@@ -63,6 +63,27 @@ The HTML report can shorten the visible trailing period without recollecting
 data. The range slider and presets filter the embedded chart points only; they
 never extrapolate beyond the collected evidence window.
 
+## Actual authentication-method usage
+
+The executive pie counts successful interactive `SigninLogs` events with a user
+ID in trailing 30-, 60- and 90-day periods. It is separate from configured
+registrations and application-session estimates. Each log event contributes to
+one slice: its last successful `AuthenticationDetails` step, ordered by step
+timestamp and then array position. Thus an event using password followed by SMS
+is counted under SMS, not twice. Method labels are preserved from the logs;
+previously satisfied claims remain identifiable instead of being assigned to a
+method that the event did not record. Missing or exclusively unsuccessful step
+details contribute to **Not recorded**, not to password or MFA.
+
+KQL computes the three periods directly, retaining only counts per method (and
+per user for group filtering), not raw authentication steps. Group analyses sum
+those per-user counts. Each count is a log event, not a deduplicated end-to-end
+authentication attempt. Periods end at query time and are bounded by the
+requested collection window; a 45-day collection enables only the 30-day view.
+Workspace retention or ingestion gaps can still reduce coverage. Empty/missing
+datasets are reported as unavailable evidence. An older snapshot without this
+dataset must be recollected; current configured methods cannot reconstruct it.
+
 ## Sign-in experience and control signals
 
 The analyzer aggregates interactive `SigninLogs` into four management signals:

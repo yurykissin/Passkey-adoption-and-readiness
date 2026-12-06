@@ -103,6 +103,8 @@ pwsh ./samples/Test-Offline.ps1
 | Executive trajectory | Active/all adoption, registered versus remaining, interval velocity and 90% target gap |
 | Interactive chart range | Slider plus 30/60/90/180-day presets, constrained to collected evidence |
 | Sign-in experience | Median/P95 Entra processing duration, failed events, CA notApplied and no-MFA-evidence signals |
+| Configured authentication methods | Population-scoped pie chart of user-method registrations, with counts, shares and source coverage |
+| Actual sign-in methods | Successful interactive sign-in events by last successful authentication step, with 30/60/90-day selection |
 | Application lens | Per-app passkey share, SMS volume and passkey holders still receiving SMS |
 | Passwordless readiness | Failure codes 50055, 50173, 50199 and 53003 |
 | Risk controls | Current risk-related Conditional Access and password-change controls |
@@ -128,6 +130,33 @@ output/<timestamp>/
 ```
 
 All output is sensitive and Git-ignored.
+
+The adoption-detail tables include workforce-group and activity-population
+searches, matching the application search. Click any table column heading to
+toggle ascending/descending sorting (also available by keyboard). Search keeps
+the selected sort order. The authentication-method pie uses registration-report
+evidence, which can lag by up to 36 hours; users can have multiple methods, so
+slices represent registrations rather than mutually exclusive user populations.
+The executive page stays focused on management metrics; workforce comparisons
+are in **Adoption detail**. Layouts and chart labels adapt to the desktop browser
+width, and table columns wrap within their available space.
+The desktop report uses the available monitor width rather than a fixed-width
+centered column. Changing **Report population** rebuilds all scoped views,
+including both authentication-method pies; each pie names its population.
+Applications default to **Only applications with recorded SMS activity**.
+Clear that checkbox to see all measured applications, including those with no
+recorded SMS; zero SMS counts are not evidence that an application uses SMS.
+
+The actual-sign-in pie requires a new Log Analytics collection with this version.
+Older evidence snapshots do not contain this breakdown. Its 30/60/90-day buttons
+use collected event counts, never estimates from configured methods; periods
+longer than the requested collection window are disabled.
+
+Use the chart checkboxes to show or hide individual methods, line series,
+registration intervals and workforce groups. **Select all** and **Clear all**
+reset each chart independently. Pie totals and percentages use only the selected
+methods, with the original total still shown. Selections survive reporting-period
+changes and browser resizing; they do not change KPIs, tables or exported evidence.
 
 ## Optional workforce group aliases
 

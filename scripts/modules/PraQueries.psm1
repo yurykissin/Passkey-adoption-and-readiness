@@ -1,9 +1,37 @@
 Set-StrictMode -Version Latest
 
+function Get-PraAuthenticationMethodUsageQuery {
+    param([int]$Days, [switch]$ByUser)
+    $methodDays = [math]::Min($Days, 90)
+    $grouping = if ($ByUser) { 'UserId, AuthenticationMethod' } else { 'AuthenticationMethod' }
+    return @"
+SigninLogs
+| where TimeGenerated >= ago(${methodDays}d)
+| where ResultType == 0 and IsInteractive == true and isnotempty(UserId)
+__PARTITION_FILTER__
+| extend Steps=todynamic(AuthenticationDetails)
+| extend Steps=array_concat(
+    dynamic([{"authenticationMethod":"Not recorded","succeeded":true}]),
+    iff(array_length(Steps) > 0, Steps, dynamic([])))
+| mv-apply with_itemindex=StepIndex Step=Steps to typeof(dynamic) on (
+    where tobool(Step.succeeded) == true
+    | extend StepTime=coalesce(todatetime(Step.authenticationStepDateTime), datetime(0001-01-01))
+    | order by StepTime desc, StepIndex desc
+    | take 1
+    | project AuthenticationMethod=iff(isempty(tostring(Step.authenticationMethod)), "Not recorded", tostring(Step.authenticationMethod))
+)
+| summarize SignIns30=countif(TimeGenerated >= ago(30d)),
+            SignIns60=countif(TimeGenerated >= ago(60d)),
+            SignIns90=count()
+  by $grouping
+"@
+}
+
 function Get-PraQueries {
     param([int]$Days = 180)
     $window = "${Days}d"
     return [ordered]@{
+        authenticationMethodUsage = (Get-PraAuthenticationMethodUsageQuery -Days $Days).Replace('__PARTITION_FILTER__', '')
         userActivity = @"
 SigninLogs
 | where TimeGenerated >= ago($window)
@@ -213,6 +241,7 @@ __PARTITION_FILTER__
 "@
 
     $definitions = foreach ($item in @(
+        @{ Name='userAuthenticationMethodUsage'; Source=(Get-PraAuthenticationMethodUsageQuery -Days $Days -ByUser) },
         @{ Name='userAppUsage'; Source=$appSource },
         @{ Name='userFailureSummary'; Source=$failureSource },
         @{ Name='userSignInExperience'; Source=$experienceSource },

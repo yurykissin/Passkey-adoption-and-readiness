@@ -75,6 +75,24 @@
     {"id":"u5","riskLevel":"medium","riskState":"atRisk"}
   ],
   "logAnalytics": {
+    "authenticationMethodUsage": [
+      {"AuthenticationMethod":"FIDO2 security key","SignIns30":120,"SignIns60":200,"SignIns90":300},
+      {"AuthenticationMethod":"Password","SignIns30":70,"SignIns60":120,"SignIns90":200},
+      {"AuthenticationMethod":"SMS","SignIns30":30,"SignIns60":60,"SignIns90":90},
+      {"AuthenticationMethod":"Previously satisfied","SignIns30":20,"SignIns60":40,"SignIns90":60},
+      {"AuthenticationMethod":"Not recorded","SignIns30":5,"SignIns60":10,"SignIns90":15}
+    ],
+    "userAuthenticationMethodUsage": [
+      {"UserId":"u1","AuthenticationMethod":"FIDO2 security key","SignIns30":40,"SignIns60":70,"SignIns90":100},
+      {"UserId":"u2","AuthenticationMethod":"FIDO2 security key","SignIns30":30,"SignIns60":50,"SignIns90":80},
+      {"UserId":"u4","AuthenticationMethod":"FIDO2 security key","SignIns30":50,"SignIns60":80,"SignIns90":120},
+      {"UserId":"u3","AuthenticationMethod":"Password","SignIns30":40,"SignIns60":70,"SignIns90":120},
+      {"UserId":"u5","AuthenticationMethod":"Password","SignIns30":30,"SignIns60":50,"SignIns90":80},
+      {"UserId":"u1","AuthenticationMethod":"SMS","SignIns30":10,"SignIns60":20,"SignIns90":30},
+      {"UserId":"u3","AuthenticationMethod":"SMS","SignIns30":20,"SignIns60":40,"SignIns90":60},
+      {"UserId":"u6","AuthenticationMethod":"Previously satisfied","SignIns30":20,"SignIns60":40,"SignIns90":60},
+      {"UserId":"u7","AuthenticationMethod":"Not recorded","SignIns30":5,"SignIns60":10,"SignIns90":15}
+    ],
     "userActivity": [
       {"UserId":"u1","SuccessfulSignIns":42},
       {"UserId":"u2","SuccessfulSignIns":35},

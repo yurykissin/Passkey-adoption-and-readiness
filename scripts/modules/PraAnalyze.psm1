@@ -63,6 +63,7 @@ function New-PraLogIndexes {
     param($Logs)
     return [ordered]@{
         userActivity = New-PraUserRowIndex @((Get-PraValue $Logs 'userActivity'))
+        userAuthenticationMethodUsage = New-PraUserRowIndex @((Get-PraValue $Logs 'userAuthenticationMethodUsage'))
         userAppUsage = New-PraUserRowIndex @((Get-PraValue $Logs 'userAppUsage'))
         userFailureSummary = New-PraUserRowIndex @((Get-PraValue $Logs 'userFailureSummary'))
         userSignInExperience = New-PraUserRowIndex @((Get-PraValue $Logs 'userSignInExperience'))
@@ -76,6 +77,7 @@ function Get-PraScopedLogData {
     param($Indexes, [System.Collections.Generic.HashSet[string]]$MemberIds)
     $scoped = [ordered]@{
         userActivity = @(Get-PraIndexedRows $Indexes.userActivity $MemberIds)
+        authenticationMethodUsage = @(Get-PraIndexedRows $Indexes.userAuthenticationMethodUsage $MemberIds)
         appUsage = @(Get-PraIndexedRows $Indexes.userAppUsage $MemberIds)
         blockedUsers = @()
         registrationEvents = @()
@@ -210,6 +212,34 @@ function New-PraAnalysis {
             [void]$enabledIds.Add([string](Get-PraValue $user 'id'))
         }
     }
+    $registrationDetails = Get-PraArray $Evidence 'registrationDetails'
+    $reportedIds = [System.Collections.Generic.HashSet[string]]::new()
+    $methodUsers = @{}
+    foreach ($registration in $registrationDetails) {
+        $id = [string](Get-PraValue $registration 'id')
+        $registeredMethods = Get-PraValue $registration 'methodsRegistered'
+        if (-not $enabledIds.Contains($id)) { continue }
+        [void]$reportedIds.Add($id)
+        foreach ($method in @($registeredMethods)) {
+            $methodName = [string]$method
+            if (-not $methodName) { continue }
+            if (-not $methodUsers.ContainsKey($methodName)) {
+                $methodUsers[$methodName] = [System.Collections.Generic.HashSet[string]]::new()
+            }
+            [void]$methodUsers[$methodName].Add($id)
+        }
+    }
+    $registrationCount = 0
+    foreach ($ids in $methodUsers.Values) { $registrationCount += $ids.Count }
+    $configuredMethods = @(
+        foreach ($methodName in $methodUsers.Keys) {
+            [pscustomobject]@{
+                method = $methodName
+                users = $methodUsers[$methodName].Count
+                share = Get-PraPercent $methodUsers[$methodName].Count $registrationCount
+            }
+        }
+    )
     $passkeyIds = [System.Collections.Generic.HashSet[string]]::new()
     $passkeyCreated = @{}
     foreach ($method in $methods) {
@@ -347,6 +377,35 @@ function New-PraAnalysis {
     $generated = $collected.ToString('o')
     $windowDays = [int](Get-PraValue (Get-PraValue $Evidence 'collection') 'days')
     if ($windowDays -le 0) { $windowDays = 180 }
+
+    $methodUsageRows = @((Get-PraValue $logs 'authenticationMethodUsage') | Where-Object { $null -ne $_ })
+    $methodUsageGroups = @($methodUsageRows | Group-Object AuthenticationMethod)
+    $methodPeriods = @(
+        foreach ($days in 30,60,90) {
+            $counts = @(
+                foreach ($group in $methodUsageGroups) {
+                    $signIns = Get-PraSum @($group.Group) "SignIns$days"
+                    if ($signIns -gt 0) {
+                        [pscustomobject]@{ method = $group.Name; signIns = $signIns }
+                    }
+                }
+            )
+            $total = Get-PraSum $counts 'signIns'
+            [pscustomobject]@{
+                days = $days
+                available = ($windowDays -ge $days -and $methodUsageRows.Count -gt 0)
+                signIns = $total
+                methods = @($counts | Sort-Object -Property @{ Expression = 'signIns'; Descending = $true }, method |
+                    ForEach-Object {
+                        [pscustomobject]@{
+                            method = $_.method
+                            signIns = $_.signIns
+                            share = Get-PraPercent $_.signIns $total
+                        }
+                    })
+            }
+        }
+    )
 
     $endDate = $collected.Date
     $startDate = $endDate.AddDays(-1 * ($windowDays - 1))
@@ -486,6 +545,16 @@ function New-PraAnalysis {
     $result = [ordered]@{
         schemaVersion = 1
         summary = $summary
+        configuredAuthMethods = [ordered]@{
+            reportedUsers = $reportedIds.Count
+            registrations = $registrationCount
+            methods = @($configuredMethods | Sort-Object -Property @{ Expression = 'users'; Descending = $true }, method)
+        }
+        signInMethods = [ordered]@{
+            available = ($methodUsageRows.Count -gt 0)
+            windowDays = [math]::Min($windowDays, 90)
+            periods = $methodPeriods
+        }
         cohorts = @($cohortRows)
         applications = @($appRows | Sort-Object smsOpportunityUsers -Descending)
         failureCodes = @($failureCodes)
@@ -531,6 +600,7 @@ function New-PraAnalysis {
         $userIndex = @{}
         foreach ($user in $users) { $userIndex[[string](Get-PraValue $user 'id')] = $user }
         $methodIndex = New-PraUserRowIndex $methods 'userId'
+        $registrationIndex = New-PraUserRowIndex $registrationDetails 'id'
         $riskyUserIndex = @{}
         foreach ($riskyUser in $riskUsers) { $riskyUserIndex[[string](Get-PraValue $riskyUser 'id')] = $riskyUser }
         $logIndexes = New-PraLogIndexes $logs
@@ -557,7 +627,7 @@ function New-PraAnalysis {
                 tenant = Get-PraValue $Evidence 'tenant'
                 collection = Get-PraValue $Evidence 'collection'
                 users = @($scopedUsers)
-                registrationDetails = @()
+                registrationDetails = @(Get-PraIndexedRows $registrationIndex $memberIds)
                 fido2Methods = @($scopedMethods)
                 cohortMembership = @()
                 workforceGroups = @()
