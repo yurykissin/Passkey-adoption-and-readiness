@@ -5,6 +5,7 @@ param(
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'modules/PraCommon.psm1') -Force
 $snapshot = (Resolve-Path -LiteralPath $SnapshotPath).Path
 $analysisPath = Join-Path $snapshot 'analysis/analysis.json'
 if (-not (Test-Path -LiteralPath $analysisPath)) { throw "Missing $analysisPath" }
@@ -44,9 +45,8 @@ $safe = [ordered]@{
     limitations = @($analysis.limitations)
 }
 if (-not $OutputPath) { $OutputPath = Join-Path $snapshot 'safe/passkey-rollout-safe.json' }
-$safe | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $OutputPath -Encoding utf8
+Write-PraJson -Value $safe -Path $OutputPath
 $root = Split-Path -Parent $PSScriptRoot
-Import-Module (Join-Path $PSScriptRoot 'modules/PraCommon.psm1') -Force
 $versionPath = Join-Path $root 'VERSION'
 $version = if (Test-Path -LiteralPath $versionPath) { (Get-Content -LiteralPath $versionPath -Raw).Trim() } else { 'unknown' }
 New-PraManifest -Snapshot $snapshot -Version $version | Out-Null

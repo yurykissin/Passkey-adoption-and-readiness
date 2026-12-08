@@ -38,6 +38,27 @@ function Get-PraValue {
     return $null
 }
 
+function Write-PraProgress {
+    param(
+        [Parameter(Mandatory)][string]$Activity,
+        [long]$Current = 0,
+        [long]$Total = -1,
+        [string]$Unit = 'items',
+        [string]$Detail,
+        [int]$Id = 1,
+        [switch]$Completed
+    )
+    $percent = if ($Total -gt 0) { [math]::Min(100, 100.0 * $Current / $Total) }
+    elseif ($Total -eq 0) { 100 } else { -1 }
+    $status = if ($Total -ge 0) {
+        '{0} / {1} {2} ({3:0}%)' -f $Current, $Total, $Unit, $percent
+    } else { "$Current / unknown $Unit (--%)" }
+    $label = "$Activity - $status"
+    if ($Detail) { $status += " - $Detail" }
+    Write-Progress -Id $Id -Activity $label -Status $status `
+        -PercentComplete $percent -Completed:$Completed
+}
+
 function New-PraSnapshot {
     param([Parameter(Mandatory)][string]$OutputRoot)
     if (-not (Test-Path -LiteralPath $OutputRoot)) {
@@ -114,36 +135,56 @@ function Invoke-PraGraphGet {
     param(
         [Parameter(Mandatory)][string]$Uri,
         [hashtable]$Headers = @{},
-        [int]$MaxRetries = 6
+        [int]$MaxRetries = 6,
+        [string]$Activity = 'Microsoft Graph export'
     )
     $items = [System.Collections.Generic.List[object]]::new()
     $next = $Uri
-    while ($next) {
-        $attempt = 0
-        while ($true) {
-            try {
-                $response = Invoke-MgGraphRequest -Method GET -Uri $next -Headers $Headers -ErrorAction Stop
-                break
-            }
-            catch {
-                $attempt++
-                $status = $null
-                try { $status = [int]$_.Exception.Response.StatusCode } catch { }
-                if ($status -in 429,503,504 -and $attempt -le $MaxRetries) {
-                    $seconds = [math]::Min(60, [math]::Pow(2, $attempt))
-                    Write-PraLog "Graph returned $status. Retrying in $seconds seconds." 'WARN'
-                    Start-Sleep -Seconds $seconds
-                    continue
+    $total = -1L
+    $pages = 0
+    try {
+        Write-PraProgress -Activity $Activity -Current 0 -Detail 'Requesting first page' -Id 2
+        while ($next) {
+            $attempt = 0
+            while ($true) {
+                try {
+                    $response = Invoke-MgGraphRequest -Method GET -Uri $next -Headers $Headers -ErrorAction Stop
+                    break
                 }
-                throw
+                catch {
+                    $attempt++
+                    $status = $null
+                    try { $status = [int]$_.Exception.Response.StatusCode } catch { }
+                    if ($status -in 429,503,504 -and $attempt -le $MaxRetries) {
+                        $seconds = [math]::Min(60, [math]::Pow(2, $attempt))
+                        Write-PraLog "Graph returned $status. Retrying in $seconds seconds." 'WARN'
+                        Start-Sleep -Seconds $seconds
+                        continue
+                    }
+                    throw
+                }
             }
+            $count = Get-PraValue $response '@odata.count'
+            if ($null -ne $count) { $total = [long]$count }
+            $value = Get-PraValue $response 'value'
+            if ($null -ne $value) {
+                foreach ($item in @($value)) { $items.Add($item) }
+            }
+            elseif ($null -ne $response) {
+                $hasValue = if ($response -is [System.Collections.IDictionary]) {
+                    $response.Contains('value')
+                } else { $null -ne $response.PSObject.Properties['value'] }
+                if (-not $hasValue) { $items.Add($response) }
+            }
+            $next = Get-PraValue $response '@odata.nextLink'
+            $pages++
+            if (-not $next) { $total = $items.Count }
+            Write-PraProgress -Activity $Activity -Current $items.Count -Total $total `
+                -Detail "$pages page(s) received" -Id 2
         }
-        $value = Get-PraValue $response 'value'
-        if ($null -ne $value) {
-            foreach ($item in @($value)) { $items.Add($item) }
-        }
-        elseif ($null -ne $response) { $items.Add($response) }
-        $next = Get-PraValue $response '@odata.nextLink'
+    }
+    finally {
+        Write-PraProgress -Activity $Activity -Id 2 -Completed
     }
     return @($items)
 }
@@ -192,8 +233,8 @@ function Invoke-PraGraphBatchGet {
         $take = [math]::Min($BatchSize, $pending.Count)
         $batchItems = @(for ($i = 0; $i -lt $take; $i++) { $pending.Dequeue() })
         $requests = @($batchItems | ForEach-Object {
-            @{ id = $_.key; method = 'GET'; url = $_.uri }
-        })
+                @{ id = $_.key; method = 'GET'; url = $_.uri }
+            })
         if ($ProgressCallback) {
             & $ProgressCallback $completed $RelativeUris.Count @{
                 succeeded = $results.Count; failed = $failed; retried = $retried; phase = 'Requesting Graph'
@@ -229,10 +270,10 @@ function Invoke-PraGraphBatchGet {
             $status = if ($part) { [int](Get-PraValue $part 'status') } else { 0 }
             if ($status -ge 200 -and $status -lt 300) {
                 $results.Add([pscustomobject]@{
-                    Key = $item.key
-                    Uri = $item.uri
-                    Body = Get-PraValue $part 'body'
-                })
+                        Key = $item.key
+                        Uri = $item.uri
+                        Body = Get-PraValue $part 'body'
+                    })
                 $completed++
             }
             elseif ($status -in 429,503,504 -and $item.attempt -lt $MaxRetries) {
@@ -241,7 +282,7 @@ function Invoke-PraGraphBatchGet {
                 $retryCount++
                 $retried++
                 $retryDelay = [math]::Max($retryDelay, (Get-PraGraphRetryDelay `
-                    -Headers (Get-PraValue $part 'headers') -Attempt $item.attempt))
+                            -Headers (Get-PraValue $part 'headers') -Attempt $item.attempt))
             }
             else {
                 Write-PraLog "Batch GET failed ($status): $($item.uri)" 'WARN'
@@ -374,21 +415,35 @@ function Invoke-PraLogAnalyticsQuery {
 
 function Write-PraJson {
     param([Parameter(Mandatory)]$Value, [Parameter(Mandatory)][string]$Path)
-    $Value | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $Path -Encoding utf8
+    $activity = "Exporting JSON: $([System.IO.Path]::GetFileName($Path))"
+    try {
+        Write-PraProgress -Activity $activity -Current 0 -Total 1 -Unit 'files' -Id 3
+        $Value | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $Path -Encoding utf8
+        Write-PraProgress -Activity $activity -Current 1 -Total 1 -Unit 'files' -Id 3
+    }
+    finally { Write-PraProgress -Activity $activity -Id 3 -Completed }
 }
 
 function New-PraManifest {
     param([Parameter(Mandatory)][string]$Snapshot, [string]$Version = 'unknown')
-    $files = Get-ChildItem -LiteralPath $Snapshot -File -Recurse |
-        Where-Object { $_.Name -ne 'manifest.json' } |
-        Sort-Object FullName |
-        ForEach-Object {
+    $sourceFiles = @(Get-ChildItem -LiteralPath $Snapshot -File -Recurse |
+            Where-Object { $_.Name -ne 'manifest.json' } |
+            Sort-Object FullName)
+    $current = 0
+    try {
+        Write-PraProgress -Activity 'Exporting integrity manifest' -Total $sourceFiles.Count -Unit 'files' -Id 1
+        $files = foreach ($file in $sourceFiles) {
             [ordered]@{
-                path = $_.FullName.Substring($Snapshot.Length).TrimStart('/','\')
-                bytes = $_.Length
-                sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                path = $file.FullName.Substring($Snapshot.Length).TrimStart('/','\')
+                bytes = $file.Length
+                sha256 = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             }
+            $current++
+            Write-PraProgress -Activity 'Exporting integrity manifest' -Current $current `
+                -Total $sourceFiles.Count -Unit 'files' -Detail $file.Name -Id 1
         }
+    }
+    finally { Write-PraProgress -Activity 'Exporting integrity manifest' -Id 1 -Completed }
     $manifest = [ordered]@{
         schemaVersion = 1
         toolVersion = $Version
@@ -413,5 +468,5 @@ function Open-PraFile {
 Export-ModuleMember -Function Write-PraLog, Set-PraLogFile, Get-PraValue, `
     New-PraSnapshot, Connect-PraGraph, Invoke-PraGraphGet, Invoke-PraGraphBatchGet, `
     Connect-PraLogAnalytics, Invoke-PraLogAnalyticsQuery, Write-PraJson, `
-    New-PraManifest, Open-PraFile
+    New-PraManifest, Open-PraFile, Write-PraProgress
 

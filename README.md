@@ -88,6 +88,15 @@ pwsh ./scripts/Invoke-PasskeyRolloutAnalyzer.ps1 -SkipLogAnalytics
 
 ### Long-running passkey inventory
 
+CLI progress bars show current/total and percentage for passkey users,
+Log Analytics datasets and partitions, workforce-group resolution, and JSON,
+CSV, HTML and integrity-manifest exports. Graph page exports show received
+items and the service-provided total when available. Endpoints that omit a
+total display `current / unknown` instead of an invented percentage until the
+last page arrives. A single server-side query shows `0 / 1` while waiting and
+`1 / 1 (100%)` when its response arrives; it cannot report server-side row
+progress. Progress bars are cleared on success or error.
+
 The current-method inventory makes one per-user request in sequential Graph
 batches of up to 20. It is not a single bulk export. Progress shows processed,
 successful and failed users, retries, elapsed time and an estimated remaining
