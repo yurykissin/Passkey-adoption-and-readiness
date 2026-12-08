@@ -148,31 +148,82 @@ function Invoke-PraGraphGet {
     return @($items)
 }
 
+function Get-PraGraphRetryDelay {
+    param($Headers, [int]$Attempt)
+    $delay = [math]::Min(60, [math]::Pow(2, $Attempt))
+    $retryAfter = $null
+    if ($Headers -is [System.Net.Http.Headers.HttpHeaders]) {
+        $values = $null
+        if ($Headers.TryGetValues('Retry-After', [ref]$values)) {
+            $retryAfter = @($values)[0]
+        }
+    }
+    else { $retryAfter = Get-PraValue $Headers 'Retry-After' }
+    if ($null -ne $retryAfter) {
+        $seconds = 0.0
+        $date = [datetimeoffset]::MinValue
+        if ([double]::TryParse([string]$retryAfter, [ref]$seconds)) {
+            $delay = [math]::Max($delay, $seconds)
+        }
+        elseif ([datetimeoffset]::TryParse([string]$retryAfter, [ref]$date)) {
+            $delay = [math]::Max($delay, ($date - [datetimeoffset]::UtcNow).TotalSeconds)
+        }
+    }
+    return [int][math]::Ceiling($delay)
+}
+
 function Invoke-PraGraphBatchGet {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string[]]$RelativeUris,
-        [int]$BatchSize = 20,
-        [int]$MaxRetries = 4,
+        [ValidateRange(1,20)][int]$BatchSize = 20,
+        [ValidateRange(0,10)][int]$MaxRetries = 4,
         [scriptblock]$ProgressCallback
     )
     $results = [System.Collections.Generic.List[object]]::new()
-    $pending = [System.Collections.Generic.List[object]]::new()
+    $pending = [System.Collections.Generic.Queue[object]]::new()
     for ($i = 0; $i -lt $RelativeUris.Count; $i++) {
-        $pending.Add([ordered]@{ key = [string]$i; uri = $RelativeUris[$i]; attempt = 0 })
+        $pending.Enqueue([ordered]@{ key = [string]$i; uri = $RelativeUris[$i]; attempt = 0 })
     }
     $completed = 0
+    $failed = 0
+    $retried = 0
     while ($pending.Count -gt 0) {
         $take = [math]::Min($BatchSize, $pending.Count)
-        $batchItems = @($pending.GetRange(0, $take))
-        $pending.RemoveRange(0, $take)
+        $batchItems = @(for ($i = 0; $i -lt $take; $i++) { $pending.Dequeue() })
         $requests = @($batchItems | ForEach-Object {
             @{ id = $_.key; method = 'GET'; url = $_.uri }
         })
-        $response = Invoke-MgGraphRequest -Method POST -Uri "$script:PraGraph/`$batch" `
-            -Body (@{ requests = $requests } | ConvertTo-Json -Depth 6) `
-            -ContentType 'application/json' -ErrorAction Stop
+        if ($ProgressCallback) {
+            & $ProgressCallback $completed $RelativeUris.Count @{
+                succeeded = $results.Count; failed = $failed; retried = $retried; phase = 'Requesting Graph'
+            }
+        }
+        $attempt = 0
+        while ($true) {
+            try {
+                $response = Invoke-MgGraphRequest -Method POST -Uri "$script:PraGraph/`$batch" `
+                    -Body (@{ requests = $requests } | ConvertTo-Json -Depth 6) `
+                    -ContentType 'application/json' -ErrorAction Stop
+                break
+            }
+            catch {
+                $attempt++
+                $httpResponse = Get-PraValue $_.Exception 'Response'
+                $status = Get-PraValue $httpResponse 'StatusCode'
+                if ($status -notin 429,503,504 -or $attempt -gt $MaxRetries) { throw }
+                $retried += $batchItems.Count
+                $headers = $null
+                if ($httpResponse -is [System.Collections.IDictionary]) { $headers = $httpResponse['Headers'] }
+                elseif ($httpResponse.PSObject.Properties['Headers']) { $headers = $httpResponse.Headers }
+                $seconds = Get-PraGraphRetryDelay -Headers $headers -Attempt $attempt
+                Write-PraLog "Graph batch returned $status at $completed / $($RelativeUris.Count) users. Retrying batch in $seconds seconds (retry $attempt / $MaxRetries)." 'WARN'
+                Start-Sleep -Seconds $seconds
+            }
+        }
         $responses = @(Get-PraValue $response 'responses')
+        $retryCount = 0
+        $retryDelay = 0
         foreach ($item in $batchItems) {
             $part = @($responses | Where-Object { [string](Get-PraValue $_ 'id') -eq $item.key }) | Select-Object -First 1
             $status = if ($part) { [int](Get-PraValue $part 'status') } else { 0 }
@@ -186,15 +237,31 @@ function Invoke-PraGraphBatchGet {
             }
             elseif ($status -in 429,503,504 -and $item.attempt -lt $MaxRetries) {
                 $item.attempt++
-                $pending.Add($item)
+                $pending.Enqueue($item)
+                $retryCount++
+                $retried++
+                $retryDelay = [math]::Max($retryDelay, (Get-PraGraphRetryDelay `
+                    -Headers (Get-PraValue $part 'headers') -Attempt $item.attempt))
             }
             else {
                 Write-PraLog "Batch GET failed ($status): $($item.uri)" 'WARN'
                 $completed++
+                $failed++
             }
         }
-        if ($ProgressCallback) { & $ProgressCallback $completed $RelativeUris.Count }
-        if ($pending.Count -gt 0) { Start-Sleep -Milliseconds 500 }
+        if ($ProgressCallback) {
+            & $ProgressCallback $completed $RelativeUris.Count @{
+                succeeded = $results.Count; failed = $failed; retried = $retried; phase = 'Batch completed'
+            }
+        }
+        if ($retryCount -gt 0) {
+            Write-PraLog "Graph throttling/transient errors: $retryCount user request(s) queued for retry; waiting $retryDelay seconds. $completed / $($RelativeUris.Count) users processed." 'WARN'
+            Start-Sleep -Seconds $retryDelay
+        }
+        elseif ($pending.Count -gt 0) { Start-Sleep -Milliseconds 500 }
+    }
+    if ($failed -gt 0) {
+        Write-PraLog "Graph inventory incomplete: $failed / $($RelativeUris.Count) user request(s) failed. Missing results must not be interpreted as users without passkeys." 'WARN'
     }
     return @($results)
 }

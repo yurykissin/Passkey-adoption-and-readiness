@@ -86,6 +86,22 @@ Current-state-only run without Log Analytics:
 pwsh ./scripts/Invoke-PasskeyRolloutAnalyzer.ps1 -SkipLogAnalytics
 ```
 
+### Long-running passkey inventory
+
+The current-method inventory makes one per-user request in sequential Graph
+batches of up to 20. It is not a single bulk export. Progress shows processed,
+successful and failed users, retries, elapsed time and an estimated remaining
+time; `run.log` receives progress updates about every 15 seconds between requests.
+A slow in-flight request can delay those updates. Retry warnings record
+throttling/service errors and the wait, honoring Graph's `Retry-After` header.
+Failed requests are not evidence that a user has no passkey.
+
+Avoid `-FullPasskeyScan` unless you need to bypass registration-report lag:
+the default queries only users reported as having FIDO2/passkeys, whereas a full
+scan queries every enabled user. Evidence is saved only after collection
+completes; an interrupted run cannot currently resume. Updating the script does
+not change a process already running.
+
 ## Try it without tenant access
 
 ```powershell

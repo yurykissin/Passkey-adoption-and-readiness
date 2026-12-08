@@ -124,14 +124,34 @@ function Get-PraTenantEvidence {
     }
     $candidateIds = @($candidateIds | Where-Object { $_ } | Sort-Object -Unique)
     Write-PraLog "Collecting current FIDO2/passkey methods for $($candidateIds.Count) candidate users." 'INFO'
+    Write-PraLog 'Inventory uses sequential Graph batches of up to 20 users. Large inventories can take time; retry waits are logged. Evidence is saved after collection completes.' 'INFO'
     $uris = @($candidateIds | ForEach-Object { "/users/$_/authentication/fido2Methods" })
+    $inventoryProgress = @{
+        timer = [System.Diagnostics.Stopwatch]::StartNew()
+        lastLogSeconds = -15
+    }
     $batch = if ($uris.Count -gt 0) {
-        @(Invoke-PraGraphBatchGet -RelativeUris $uris -ProgressCallback {
-            param($done, $total)
-            if ($done -eq $total -or $done % 500 -eq 0) {
-                Write-PraLog "Passkey method inventory: $done / $total users." 'INFO'
-            }
-        })
+        try {
+            @(Invoke-PraGraphBatchGet -RelativeUris $uris -ProgressCallback {
+                param($done, $total, $stats)
+                $elapsed = $inventoryProgress.timer.Elapsed
+                $eta = if ($done -gt 0) {
+                    [timespan]::FromSeconds($elapsed.TotalSeconds * ($total - $done) / $done).ToString('d\.hh\:mm\:ss')
+                } else { 'estimating' }
+                $status = "$done / $total users processed; $($stats.succeeded) succeeded; $($stats.failed) failed; $($stats.retried) retries; elapsed $($elapsed.ToString('d\.hh\:mm\:ss')); ETA $eta. $($stats.phase)."
+                Write-Progress -Activity 'Passkey method inventory' -Status $status `
+                    -PercentComplete (100.0 * $done / $total)
+                if (($done -eq $total -and $stats.phase -eq 'Batch completed') -or
+                    $elapsed.TotalSeconds - $inventoryProgress.lastLogSeconds -ge 15) {
+                    Write-PraLog "Passkey method inventory: $status" 'INFO'
+                    $inventoryProgress.lastLogSeconds = $elapsed.TotalSeconds
+                }
+            })
+        }
+        finally {
+            $inventoryProgress.timer.Stop()
+            Write-Progress -Activity 'Passkey method inventory' -Completed
+        }
     } else { @() }
     $fido2 = [System.Collections.Generic.List[object]]::new()
     foreach ($result in $batch) {
