@@ -19,14 +19,20 @@ The analyzer separates four evidence classes:
   sign-in in the selected window.
 - Active users: enabled users with at least ten successful interactive sign-ins.
 - Occasional users: enabled users with one to nine successful sign-ins.
-- Current passkey holder: a user with at least one current method returned by
-  `/users/{id}/authentication/fido2Methods`.
+- Current passkey holder: an enabled user reported with a FIDO2/passkey method
+  in `/reports/authenticationMethods/userRegistrationDetails` (default bulk
+  mode), or with at least one current method returned by
+  `/users/{id}/authentication/fido2Methods` when `-DetailedPasskeyInventory` or
+  `-FullPasskeyScan` is used.
 - Adoption: current passkey holders in the cohort divided by enabled measured
   users in that cohort.
 
-The authentication-method registration report screens passkey candidates by
-default. It can lag by up to 36 hours. Use `-FullPasskeyScan` when completeness
-is more important than collection duration and Graph load.
+By default, collection uses the bulk registration report plus `AuditLogs`
+passkey registration timestamps, avoiding tens of thousands of per-user Graph
+calls. Because the registration report can lag by up to 36 hours and reports
+registered method types rather than individual hardware keys, use
+`-DetailedPasskeyInventory` (with optional `-BaselineEvidencePath` delta reuse)
+for per-key metadata, or `-FullPasskeyScan` to query every enabled user directly.
 
 ## Application usage
 
@@ -45,9 +51,12 @@ adds the current point. This is the authoritative trend for current method
 state. Audit registration events are displayed separately and are never labeled
 as current holders or net adoption.
 
-The executive chart also reconstructs a within-window curve from the earliest
-`createdDateTime` of each passkey method that still exists. At each interval it
-shows:
+The executive chart also reconstructs a within-window curve for current passkey
+holders (from retained `AuditLogs` passkey registration events in default bulk
+mode, cross-checked against earlier passkey sign-ins so pre-window holders
+adding another key remain in the baseline; or from the earliest
+`createdDateTime` of each existing `fido2Methods` record in detailed/full mode).
+At each interval it shows:
 
 - registered active users and active users remaining,
 - active-user adoption,
@@ -111,8 +120,14 @@ without MFA."
 
 The collection and analysis path is designed for tenants above 100,000 users:
 
-- Graph user and registration reports use pagination.
-- Per-user passkey reads use Graph JSON batching, 20 requests per batch.
+- Default bulk collection uses paged `/users` and `userRegistrationDetails`
+  endpoints without per-user `/fido2Methods` calls.
+- Optional per-user passkey reads (`-DetailedPasskeyInventory`,
+  `-FullPasskeyScan`) use concurrent Graph JSON `$batch` waves (20 requests per
+  batch, adaptive backoff, optional `lastUpdatedDateTime` delta reuse).
+- Log Analytics datasets run concurrently with a cached bearer token; user-level
+  datasets probe up to 300,000 rows in a single pass and partition automatically
+  only when larger.
 - Sign-in session processing and per-application aggregation happen in KQL.
 - The application dataset returns one aggregate row per application, not one row
   per user and application.

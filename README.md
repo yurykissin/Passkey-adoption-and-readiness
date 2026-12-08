@@ -71,8 +71,32 @@ The command opens:
 output/<timestamp>/visual/index.html
 ```
 
-Use the full current-method scan when the 36-hour registration-report lag is
-unacceptable:
+By default, collection uses the bulk Microsoft Graph registration report
+(`userRegistrationDetails`) plus Log Analytics `AuditLogs` passkey registration
+timestamps, avoiding tens of thousands of slow per-user Graph calls.
+
+Collect per-user FIDO2/passkey method objects (individual key metadata and exact
+method creation timestamps) for candidate holders using concurrent `$batch`
+waves:
+
+```powershell
+pwsh ./scripts/Invoke-PasskeyRolloutAnalyzer.ps1 `
+  -WorkspaceId <workspace-id> `
+  -DetailedPasskeyInventory
+```
+
+Reuse unchanged user records from an earlier detailed snapshot (`lastUpdatedDateTime`
+delta):
+
+```powershell
+pwsh ./scripts/Invoke-PasskeyRolloutAnalyzer.ps1 `
+  -WorkspaceId <workspace-id> `
+  -DetailedPasskeyInventory `
+  -BaselineEvidencePath ./output/<prior-timestamp>
+```
+
+Use the full current-method scan across every enabled user when the 36-hour
+registration-report lag is unacceptable:
 
 ```powershell
 pwsh ./scripts/Invoke-PasskeyRolloutAnalyzer.ps1 `
@@ -86,30 +110,31 @@ Current-state-only run without Log Analytics:
 pwsh ./scripts/Invoke-PasskeyRolloutAnalyzer.ps1 -SkipLogAnalytics
 ```
 
-### Long-running passkey inventory
+### Export speed and progress
 
 CLI progress bars show current/total and percentage for passkey users,
 Log Analytics datasets and partitions, workforce-group resolution, and JSON,
 CSV, HTML and integrity-manifest exports. Graph page exports show received
 items and the service-provided total when available. Endpoints that omit a
 total display `current / unknown` instead of an invented percentage until the
-last page arrives. A single server-side query shows `0 / 1` while waiting and
-`1 / 1 (100%)` when its response arrives; it cannot report server-side row
-progress. Progress bars are cleared on success or error.
+last page arrives. Progress bars are cleared on success or error.
 
-The current-method inventory makes one per-user request in sequential Graph
-batches of up to 20. It is not a single bulk export. Progress shows processed,
-successful and failed users, retries, elapsed time and an estimated remaining
-time; `run.log` receives progress updates about every 15 seconds between requests.
-A slow in-flight request can delay those updates. Retry warnings record
-throttling/service errors and the wait, honoring Graph's `Retry-After` header.
-Failed requests are not evidence that a user has no passkey.
-
-Avoid `-FullPasskeyScan` unless you need to bypass registration-report lag:
-the default queries only users reported as having FIDO2/passkeys, whereas a full
-scan queries every enabled user. Evidence is saved only after collection
-completes; an interrupted run cannot currently resume. Updating the script does
-not change a process already running.
+- **Default fast bulk mode**: Skips per-user `/authentication/fido2Methods`
+  calls entirely, resolving current passkey holders from `userRegistrationDetails`
+  and within-window registration timestamps from `AuditLogs`.
+- **Parallel Graph + single-pass Log Analytics**: Runs all Microsoft Graph
+  streams (`users`, `userRegistrationDetails`, Conditional Access,
+  authentication-method policy, `riskyUsers`, and `groups/delta`) concurrently
+  while executing a single materialized multi-table KQL query in parallel,
+  scanning `SigninLogs`, `AuditLogs`, `AADRiskyUsers` and
+  `AADNonInteractiveUserSignInLogs` once instead of 17 separate round-trips
+  (with automatic fallback to concurrent per-dataset queries and hash partitions
+  above 300,000 rows).
+- **Opt-in per-user inventory (`-DetailedPasskeyInventory` / `-FullPasskeyScan`)**:
+  Sends concurrent Graph `$batch` waves (default `-BatchConcurrency 8`, 20 users
+  per batch) with zero artificial delay between healthy waves and automatic
+  `Retry-After` backoff on throttling. With `-BaselineEvidencePath`, unchanged
+  candidate users reuse prior `fido2Methods` records instead of re-querying Graph.
 
 ## Try it without tenant access
 
@@ -121,7 +146,7 @@ pwsh ./samples/Test-Offline.ps1
 
 | Capability | Output |
 | --- | --- |
-| Current passkey holders | Per-user Graph FIDO2/passkey method inventory |
+| Current passkey holders | Bulk registration report by default; optional per-user Graph FIDO2/passkey inventory |
 | Active-user adoption | 1+, 1-9 and 10+ successful sign-in cohorts |
 | Population adoption | Optional group-backed workforce cohorts |
 | Automatic group filtering | Complete precomputed analysis for every discovered Entra group |

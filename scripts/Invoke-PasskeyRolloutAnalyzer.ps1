@@ -4,12 +4,14 @@
     and self-contained HTML reporting.
 
 .DESCRIPTION
-    Collects current users, authentication-method registration data, current
-    FIDO2/passkey methods, Conditional Access and authentication-method policy
-    from Microsoft Graph. Optionally queries Azure Monitor Log Analytics for
-    active-user cohorts, app-level passkey/SMS usage, failure codes, registration
-    events and risk summaries. Automatically discovers Entra groups and builds
-    complete offline group-filtered analyses. All tenant calls are reads.
+    Collects current users, authentication-method registration data, Conditional
+    Access and authentication-method policy in bulk from Microsoft Graph. By
+    default, passkey holders are resolved directly from the bulk registration
+    report with registration timestamps from Log Analytics AuditLogs (no slow
+    per-user Graph inventory). Optional -DetailedPasskeyInventory and
+    -FullPasskeyScan collect per-user FIDO2/passkey methods via concurrent Graph
+    batches. Automatically discovers Entra groups and builds complete offline
+    group-filtered analyses. All tenant calls are reads.
 
 .PARAMETER WorkspaceId
     Log Analytics workspace customer ID. Required unless -SkipLogAnalytics.
@@ -20,9 +22,23 @@
 .PARAMETER FromJson
     Fully offline mode. Load a previously collected evidence JSON file.
 
+.PARAMETER DetailedPasskeyInventory
+    Query per-user /authentication/fido2Methods for candidate passkey holders
+    using concurrent Graph batches. Slower than the default bulk mode, but
+    collects individual key metadata and exact method creation dates.
+
 .PARAMETER FullPasskeyScan
-    Query current FIDO2 methods for every enabled user. By default the tenant
-    registration report screens candidates, which is much faster but can lag.
+    Query current FIDO2 methods for every enabled user, bypassing the up-to-36h
+    registration-report lag.
+
+.PARAMETER BaselineEvidencePath
+    Optional prior snapshot folder or evidence.json file. With
+    -DetailedPasskeyInventory, unchanged users (matching registration-report
+    lastUpdatedDateTime) reuse prior FIDO2 method records without re-querying Graph.
+
+.PARAMETER BatchConcurrency
+    Maximum concurrent Microsoft Graph $batch requests (20 users each) when
+    collecting per-user FIDO2 methods. Defaults to 8.
 
 .EXAMPLE
     pwsh ./scripts/Invoke-PasskeyRolloutAnalyzer.ps1 -WorkspaceId <workspace-id>
@@ -36,7 +52,10 @@ param(
     [string]$WorkspaceId,
     [ValidateRange(1,730)][int]$Days = 180,
     [string]$CohortMapPath,
+    [switch]$DetailedPasskeyInventory,
     [switch]$FullPasskeyScan,
+    [string]$BaselineEvidencePath,
+    [ValidateRange(1,16)][int]$BatchConcurrency = 8,
     [switch]$SkipLogAnalytics,
     [switch]$UseDeviceCode,
     [switch]$NoOpen,
@@ -86,6 +105,13 @@ if ($CohortMapPath) {
     catch { throw "Invalid cohort map '$CohortMapPath': $($_.Exception.Message)" }
 }
 
+if ($BaselineEvidencePath) {
+    if (-not (Test-Path -LiteralPath $BaselineEvidencePath)) {
+        throw "Baseline evidence path not found: $BaselineEvidencePath"
+    }
+    $BaselineEvidencePath = (Resolve-Path -LiteralPath $BaselineEvidencePath).Path
+}
+
 $snapshot = New-PraSnapshot -OutputRoot $OutputRoot
 Set-PraLogFile (Join-Path $snapshot 'run.log')
 Write-PraLog "Snapshot: $snapshot" 'INFO'
@@ -96,15 +122,17 @@ try {
         $evidence = Get-Content -LiteralPath $FromJson -Raw | ConvertFrom-Json -Depth 30
     }
     else {
-        $scopes = @(
+        $scopes = [System.Collections.Generic.List[string]]@(
             'User.Read.All',
             'GroupMember.Read.All',
-            'UserAuthMethod-Passkey.Read.All',
             'AuditLog.Read.All',
             'Policy.Read.All',
             'Policy.Read.AuthenticationMethod',
             'IdentityRiskyUser.Read.All'
         )
+        if ($DetailedPasskeyInventory -or $FullPasskeyScan) {
+            $scopes.Add('UserAuthMethod-Passkey.Read.All')
+        }
         Write-PraLog 'Authentication uses separate Graph and Log Analytics token audiences; matching cached contexts are reused.' 'INFO'
         if ($PSCmdlet.ParameterSetName -eq 'AppCert') {
             Connect-PraGraph -TenantId $TenantId -ClientId $ClientId `
@@ -115,7 +143,9 @@ try {
                 -ClientSecret $ClientSecret | Out-Null
         }
         else {
-            Connect-PraGraph -Scopes $scopes -TenantId $TenantId -UseDeviceCode:$UseDeviceCode | Out-Null
+            $graphArgs = @{ Scopes = @($scopes); UseDeviceCode = [bool]$UseDeviceCode }
+            if ($TenantId) { $graphArgs.TenantId = $TenantId }
+            Connect-PraGraph @graphArgs | Out-Null
         }
         $graphContext = Get-MgContext
         if (-not $SkipLogAnalytics) {
@@ -133,15 +163,17 @@ try {
             }
         }
         $evidence = Get-PraTenantEvidence -WorkspaceId $WorkspaceId -Days $Days `
-            -CohortMapPath $CohortMapPath -FullPasskeyScan:$FullPasskeyScan `
-            -SkipLogAnalytics:$SkipLogAnalytics
+            -CohortMapPath $CohortMapPath -DetailedPasskeyInventory:$DetailedPasskeyInventory `
+            -FullPasskeyScan:$FullPasskeyScan -BaselineEvidencePath $BaselineEvidencePath `
+            -BatchConcurrency $BatchConcurrency -SkipLogAnalytics:$SkipLogAnalytics
     }
 
     $evidencePath = Join-Path $snapshot 'raw/evidence.json'
     Write-PraJson $evidence $evidencePath
 
     $history = [System.Collections.Generic.List[object]]::new()
-    foreach ($file in @(Get-ChildItem -LiteralPath $OutputRoot -Filter summary.json -File -Recurse |
+    $summaryPattern = Join-Path $OutputRoot '*/report/summary.json'
+    foreach ($file in @(Get-Item -Path $summaryPattern -ErrorAction SilentlyContinue |
         Where-Object { $_.FullName -notlike "$snapshot*" } | Sort-Object LastWriteTime)) {
         try {
             $old = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json

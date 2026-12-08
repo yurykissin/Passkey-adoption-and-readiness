@@ -132,5 +132,51 @@ Describe 'New-PraAnalysis' {
         $single.analysis.configuredAuthMethods.reportedUsers | Should -Be 0
         $single.analysis.signInMethods.available | Should -BeFalse
     }
+
+    It 'matches adoption KPIs, group rollups and timelines in fast bulk mode without fido2Methods' {
+        $bulkEvidence = $script:Evidence | ConvertTo-Json -Depth 30 | ConvertFrom-Json -Depth 30
+        $bulkEvidence.collection | Add-Member -NotePropertyName passkeyInventoryMode -NotePropertyValue 'bulk' -Force
+        $bulkEvidence.fido2Methods = @()
+        $bulkEvidence.logAnalytics | Add-Member -NotePropertyName userPasskeyRegistrations -NotePropertyValue @(
+            [pscustomobject]@{ UserId = 'u1'; FirstPasskeyRegistration = '2026-01-10T00:00:00Z' },
+            [pscustomobject]@{ UserId = 'u2'; FirstPasskeyRegistration = '2026-02-15T00:00:00Z' },
+            [pscustomobject]@{ UserId = 'u4'; FirstPasskeyRegistration = '2026-03-20T00:00:00Z' },
+            [pscustomobject]@{ UserId = 'u6'; FirstPasskeyRegistration = '2026-04-01T00:00:00Z' }
+        ) -Force
+
+        $bulk = New-PraAnalysis -Evidence $bulkEvidence
+        $bulk.summary.activeUsers | Should -Be $script:Analysis.summary.activeUsers
+        $bulk.summary.activeWithPasskey | Should -Be $script:Analysis.summary.activeWithPasskey
+        $bulk.summary.activeAdoption | Should -Be $script:Analysis.summary.activeAdoption
+        $bulk.summary.currentPasskeyHolders | Should -Be $script:Analysis.summary.currentPasskeyHolders
+        $bulk.summary.registeredLast30Days | Should -Be $script:Analysis.summary.registeredLast30Days
+        @($bulk.applications | Where-Object appId -eq 'app-a')[0].smsOpportunityUsers | Should -Be 2
+        @($bulk.executive.activeSeries)[-1].registered | Should -Be @($script:Analysis.executive.activeSeries)[-1].registered
+        $bulk.executive.seriesSource | Should -Match 'Bulk registration report'
+        ($bulk.limitations -join ' ') | Should -Match 'skipping per-user FIDO2 Graph calls'
+
+        $coreGroup = @($bulk.workforceGroups | Where-Object id -eq 'g1')[0]
+        $coreGroup.analysis.summary.activeWithPasskey | Should -Be 2
+        $coreGroup.analysis.summary.activeAdoption | Should -Be 66.7
+    }
+
+    It 'treats pre-window passkey holders adding another key as baseline rather than new adopters in bulk mode' {
+        $bulkEvidence = $script:Evidence | ConvertTo-Json -Depth 30 | ConvertFrom-Json -Depth 30
+        $bulkEvidence.collection | Add-Member -NotePropertyName passkeyInventoryMode -NotePropertyValue 'bulk' -Force
+        $bulkEvidence.fido2Methods = @()
+        foreach ($row in $bulkEvidence.logAnalytics.userActivity) {
+            if ($row.UserId -eq 'u4') {
+                $row | Add-Member -NotePropertyName FirstPasskeySignIn -NotePropertyValue '2026-01-05T00:00:00Z' -Force
+            }
+        }
+        $bulkEvidence.logAnalytics | Add-Member -NotePropertyName userPasskeyRegistrations -NotePropertyValue @(
+            [pscustomobject]@{ UserId = 'u4'; FirstPasskeyRegistration = '2026-04-12T00:00:00Z' }
+        ) -Force
+
+        $bulk = New-PraAnalysis -Evidence $bulkEvidence -SkipWorkforceGroups
+        $bulk.summary.registeredLast7Days | Should -Be 0
+        $bulk.summary.registeredLast30Days | Should -Be 0
+        $bulk.executive.activeSeries[0].registered | Should -Be $bulk.summary.activeWithPasskey
+    }
 }
 

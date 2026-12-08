@@ -6,7 +6,7 @@ PasskeyRolloutAnalyzer only requests read permissions.
 | --- | --- |
 | Users | `User.Read.All` |
 | Cohort group membership | `GroupMember.Read.All`; hidden membership also needs `Member.Read.Hidden` |
-| Current passkey methods | `UserAuthMethod-Passkey.Read.All` |
+| Current passkey methods (`-DetailedPasskeyInventory` / `-FullPasskeyScan` only) | `UserAuthMethod-Passkey.Read.All` |
 | Registration details and sign-in reports | `AuditLog.Read.All` |
 | Conditional Access | `Policy.Read.All` |
 | Registration campaign and passkey configuration | `Policy.Read.AuthenticationMethod` |

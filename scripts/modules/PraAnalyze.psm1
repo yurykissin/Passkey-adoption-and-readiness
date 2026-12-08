@@ -63,6 +63,7 @@ function New-PraLogIndexes {
     param($Logs)
     return [ordered]@{
         userActivity = New-PraUserRowIndex @((Get-PraValue $Logs 'userActivity'))
+        userPasskeyRegistrations = New-PraUserRowIndex @((Get-PraValue $Logs 'userPasskeyRegistrations'))
         userAuthenticationMethodUsage = New-PraUserRowIndex @((Get-PraValue $Logs 'userAuthenticationMethodUsage'))
         userAppUsage = New-PraUserRowIndex @((Get-PraValue $Logs 'userAppUsage'))
         userFailureSummary = New-PraUserRowIndex @((Get-PraValue $Logs 'userFailureSummary'))
@@ -77,6 +78,7 @@ function Get-PraScopedLogData {
     param($Indexes, [System.Collections.Generic.HashSet[string]]$MemberIds)
     $scoped = [ordered]@{
         userActivity = @(Get-PraIndexedRows $Indexes.userActivity $MemberIds)
+        userPasskeyRegistrations = @(Get-PraIndexedRows $Indexes.userPasskeyRegistrations $MemberIds)
         authenticationMethodUsage = @(Get-PraIndexedRows $Indexes.userAuthenticationMethodUsage $MemberIds)
         appUsage = @(Get-PraIndexedRows $Indexes.userAppUsage $MemberIds)
         blockedUsers = @()
@@ -215,6 +217,8 @@ function New-PraAnalysis {
     $registrationDetails = Get-PraArray $Evidence 'registrationDetails'
     $reportedIds = [System.Collections.Generic.HashSet[string]]::new()
     $methodUsers = @{}
+    $bulkPasskeyIds = [System.Collections.Generic.HashSet[string]]::new()
+    $bulkPasskeyMethodCount = 0
     foreach ($registration in $registrationDetails) {
         $id = [string](Get-PraValue $registration 'id')
         $registeredMethods = Get-PraValue $registration 'methodsRegistered'
@@ -226,7 +230,10 @@ function New-PraAnalysis {
             if (-not $methodUsers.ContainsKey($methodName)) {
                 $methodUsers[$methodName] = [System.Collections.Generic.HashSet[string]]::new()
             }
-            [void]$methodUsers[$methodName].Add($id)
+            if ($methodUsers[$methodName].Add($id) -and $methodName -match '(?i)passkey|fido') {
+                [void]$bulkPasskeyIds.Add($id)
+                $bulkPasskeyMethodCount++
+            }
         }
     }
     $registrationCount = 0
@@ -240,23 +247,54 @@ function New-PraAnalysis {
             }
         }
     )
-    $passkeyIds = [System.Collections.Generic.HashSet[string]]::new()
-    $passkeyCreated = @{}
-    foreach ($method in $methods) {
-        $id = [string](Get-PraValue $method 'userId')
+
+    $activityMap = @{}
+    $firstPasskeySignInMap = @{}
+    foreach ($row in @((Get-PraValue $logs 'userActivity'))) {
+        $id = [string](Get-PraValue $row 'UserId')
         if ($id) {
-            [void]$passkeyIds.Add($id)
-            $created = Get-PraDate (Get-PraValue $method 'createdDateTime')
-            if ($created -and (-not $passkeyCreated.ContainsKey($id) -or $created -lt $passkeyCreated[$id])) {
-                $passkeyCreated[$id] = $created
+            $activityMap[$id] = [int](Get-PraValue $row 'SuccessfulSignIns')
+            $firstPkSignIn = Get-PraDate (Get-PraValue $row 'FirstPasskeySignIn')
+            if ($firstPkSignIn -and (-not $firstPasskeySignInMap.ContainsKey($id) -or $firstPkSignIn -lt $firstPasskeySignInMap[$id])) {
+                $firstPasskeySignInMap[$id] = $firstPkSignIn
             }
         }
     }
 
-    $activityMap = @{}
-    foreach ($row in @((Get-PraValue $logs 'userActivity'))) {
-        $id = [string](Get-PraValue $row 'UserId')
-        if ($id) { $activityMap[$id] = [int](Get-PraValue $row 'SuccessfulSignIns') }
+    $collectionMeta = Get-PraValue $Evidence 'collection'
+    $inventoryMode = [string](Get-PraValue $collectionMeta 'passkeyInventoryMode')
+    $useBulkPasskeyReport = ($inventoryMode -eq 'bulk' -and @($methods).Count -eq 0)
+
+    $passkeyIds = [System.Collections.Generic.HashSet[string]]::new()
+    $passkeyCreated = @{}
+    $currentPasskeyMethodCount = @($methods).Count
+    if ($useBulkPasskeyReport) {
+        foreach ($id in $bulkPasskeyIds) { [void]$passkeyIds.Add($id) }
+        $currentPasskeyMethodCount = $bulkPasskeyMethodCount
+        foreach ($row in @((Get-PraValue $logs 'userPasskeyRegistrations'))) {
+            $id = [string](Get-PraValue $row 'UserId')
+            if (-not $id -or -not $passkeyIds.Contains($id)) { continue }
+            $regDate = Get-PraDate (Get-PraValue $row 'FirstPasskeyRegistration')
+            if (-not $regDate) { continue }
+            if ($firstPasskeySignInMap.ContainsKey($id) -and $firstPasskeySignInMap[$id] -lt $regDate) {
+                continue
+            }
+            if (-not $passkeyCreated.ContainsKey($id) -or $regDate -lt $passkeyCreated[$id]) {
+                $passkeyCreated[$id] = $regDate
+            }
+        }
+    }
+    else {
+        foreach ($method in $methods) {
+            $id = [string](Get-PraValue $method 'userId')
+            if ($id) {
+                [void]$passkeyIds.Add($id)
+                $created = Get-PraDate (Get-PraValue $method 'createdDateTime')
+                if ($created -and (-not $passkeyCreated.ContainsKey($id) -or $created -lt $passkeyCreated[$id])) {
+                    $passkeyCreated[$id] = $created
+                }
+            }
+        }
     }
     $allIds = @($enabledIds | Where-Object { $activityMap.ContainsKey($_) -and $activityMap[$_] -ge 1 })
     $activeIds = @($allIds | Where-Object { $activityMap[$_] -ge 10 })
@@ -489,7 +527,7 @@ function New-PraAnalysis {
         occasionalWithPasskey = $occasionalPasskey
         occasionalAdoption = Get-PraPercent $occasionalPasskey $occasionalUserCount
         currentPasskeyHolders = $passkeyIds.Count
-        currentPasskeyMethods = @($methods).Count
+        currentPasskeyMethods = $currentPasskeyMethodCount
         riskyUsers = @($riskUsers).Count
         applicationsMeasured = $appRows.Count
         smsOpportunityUsers = Get-PraSum @($appRows) 'smsOpportunityUsers'
@@ -527,11 +565,25 @@ function New-PraAnalysis {
         currentPasskeyHolders = $summary.currentPasskeyHolders
     })
 
+    $logAnalyticsSkipped = [bool](Get-PraValue $collectionMeta 'logAnalyticsSkipped')
+    $seriesSource = if ($useBulkPasskeyReport) {
+        if ($logAnalyticsSkipped) {
+            'Bulk registration report (userRegistrationDetails); historical registration timestamps skipped'
+        } else {
+            'Bulk registration report (userRegistrationDetails) with AuditLogs passkey registration timestamps'
+        }
+    } else {
+        'Current FIDO2 methods createdDateTime; reconstructed for methods that still exist'
+    }
+
     $limitations = [System.Collections.Generic.List[string]]::new()
-    if ((Get-PraValue (Get-PraValue $Evidence 'collection') 'logAnalyticsSkipped')) {
+    if ($logAnalyticsSkipped) {
         $limitations.Add('Log Analytics was skipped. Activity cohorts, application usage and failure metrics are incomplete.')
     }
-    if (-not (Get-PraValue (Get-PraValue $Evidence 'collection') 'fullPasskeyScan')) {
+    if ($useBulkPasskeyReport) {
+        $limitations.Add('Current passkey holders were identified in bulk from the authentication-method registration report (which can lag by up to 36 hours), skipping per-user FIDO2 Graph calls. Method counts reflect registered passkey types rather than individual keys; use -DetailedPasskeyInventory or -FullPasskeyScan for per-key metadata.')
+    }
+    elseif (-not (Get-PraValue $collectionMeta 'fullPasskeyScan')) {
         $limitations.Add('Passkey detail calls were screened by the authentication-method registration report, which can lag by up to 36 hours.')
     }
     $limitations.Add('CorrelationId is a client-provided correlation aid, not a guaranteed unique authentication-attempt identifier.')
@@ -540,7 +592,17 @@ function New-PraAnalysis {
     $limitations.Add('Conditional Access notApplied counts successful interactive events where no policy had both the user and application in scope. It does not prove that the user is globally outside Conditional Access.')
     $limitations.Add('No MFA evidence is a conservative sign-in-log classification. Token claims, strong methods and delayed AuthenticationDetails can affect interpretation; it does not prove that the user has never completed MFA.')
     $limitations.Add('Survey, helpdesk, customer sentiment and projected outcomes require external evidence.')
-    $limitations.Add('The within-window adoption curve is reconstructed from createdDateTime on methods that still exist today. Deleted methods and historical changes to the active-user denominator are not reconstructable; retained recurring snapshots provide exact state history.')
+    if ($useBulkPasskeyReport) {
+        if ($logAnalyticsSkipped) {
+            $limitations.Add('Within-window registration dates were unavailable because Log Analytics and per-user FIDO2 method reads were both skipped.')
+        }
+        else {
+            $limitations.Add('The within-window adoption curve in bulk mode uses retained AuditLogs passkey registration timestamps for current holders. Retention shorter than the selected window places older registrations in the baseline; recurring snapshots provide exact state history.')
+        }
+    }
+    else {
+        $limitations.Add('The within-window adoption curve is reconstructed from createdDateTime on methods that still exist today. Deleted methods and historical changes to the active-user denominator are not reconstructable; retained recurring snapshots provide exact state history.')
+    }
 
     $result = [ordered]@{
         schemaVersion = 1
@@ -577,7 +639,7 @@ function New-PraAnalysis {
             estimatedWeeksToTarget = $estimatedWeeks
             activeSeries = @($activeTimeline.points)
             allSeries = @($allTimeline.points)
-            seriesSource = 'Current FIDO2 methods createdDateTime; reconstructed for methods that still exist'
+            seriesSource = $seriesSource
         }
         limitations = @($limitations)
         configuration = [ordered]@{
